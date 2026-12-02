@@ -26,8 +26,10 @@ test("a base carrega íntegra e com as contagens da planilha de 14/11/2026", () 
 		assert.equal(doTipo.filter((r) => r.tese).length, c.com_tese, tipo);
 		assert.equal(doTipo.filter((r) => r.situacao === "transitado").length, c.situacao.transitado ?? 0, tipo);
 	}
-	// pisos da planilha de 14/11/2026: a base não pode encolher
-	assert.ok(base.cobertura.TEMA.total >= 1473 && base.cobertura.IAC.total >= 22);
+	// pisos da planilha de 14/11/2026: a base não pode encolher. Temas repetitivos e temas de
+	// relevância dividem a numeração e o STJ reclassifica entre eles (Tema 1469 em 12/2026): o piso
+	// vale para a soma dos dois tipos (1473 + 12 em 14/11/2026)
+	assert.ok(base.cobertura.TEMA.total + (base.cobertura.RELEVANCIA?.total ?? 0) >= 1485 && base.cobertura.IAC.total >= 22);
 	assert.ok(base.todos.filter((r) => r.situacao === "transitado").length >= 1038);
 	// aviso do STJ no lugar da tese não é tese
 	assert.equal(base.todos.filter((r) => /^\W*aguardando/i.test(r.tese)).length, 0);
