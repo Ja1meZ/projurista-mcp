@@ -1,6 +1,5 @@
 import { createHash } from "crypto";
-import dadosStf from "../../dados/precedentes-stf.json";
-import dadosStj from "../../dados/precedentes-stj.json";
+import type { Acesso } from "../mcp/tipos-nucleo";
 import { chaveForma } from "../sumulas/normalizar";
 import type { BasePrecedentesBruta, CoberturaPrecedentes, RegistroPrecedente, TipoPrecedente, TribunalPrecedente } from "./tipos";
 
@@ -26,6 +25,10 @@ export interface BasePrecedentes {
 	/** Precedentes que têm como paradigma o processo com este número (só os dígitos). */
 	porParadigma(digitos: string, tribunal?: TribunalPrecedente): RegistroPrecedente[];
 	porChaveForma(chave: string): RegistroPrecedente[];
+	/** Só em visão restrita (restringirBase): o tribunal existe na base completa, mas fora do acesso dado. */
+	bloqueado?(tribunal: TribunalPrecedente): boolean;
+	/** Só em visão restrita: frase de orientação para o que está fora do acesso. */
+	orientacao?: string;
 }
 
 function sha256(texto: string): string {
@@ -95,12 +98,39 @@ export function montarBase(...brutas: BasePrecedentesBruta[]): BasePrecedentes {
 	};
 }
 
-let instancia: BasePrecedentes | null = null;
+const visoes = new WeakMap<BasePrecedentes, Map<string, BasePrecedentes>>();
 
-/** Bases embutidas (STJ e STF), carregadas e conferidas no primeiro uso. */
-export function basePrecedentes(): BasePrecedentes {
-	if (!instancia) instancia = montarBase(dadosStj as unknown as BasePrecedentesBruta, dadosStf as unknown as BasePrecedentesBruta);
-	return instancia;
+/**
+ * Visão da base só com os tribunais permitidos ("STJ", "STF"). O que fica de fora some da consulta,
+ * da busca e da conferência; `bloqueado` diz se o tribunal existe na base completa.
+ * A visão é guardada por base e por chave do acesso.
+ */
+export function restringirBase(base: BasePrecedentes, acesso: Acesso): BasePrecedentes {
+	const tribunais = Object.keys(base.fontes) as TribunalPrecedente[];
+	if (tribunais.every((t) => acesso.permite(t))) return base;
+	let daBase = visoes.get(base);
+	if (!daBase) visoes.set(base, (daBase = new Map<string, BasePrecedentes>()));
+	let visao = daBase.get(acesso.chave);
+	if (!visao) {
+		const permitido = (r: RegistroPrecedente | undefined): RegistroPrecedente | undefined => (r && acesso.permite(r.tribunal) ? r : undefined);
+		const fontes: BasePrecedentes["fontes"] = {};
+		for (const t of tribunais) if (acesso.permite(t)) fontes[t] = base.fontes[t];
+		visao = {
+			versao: (Object.entries(fontes) as [TribunalPrecedente, FontePrecedentes][]).map(([t, f]) => `${t} ${f.versao}`).join(" · "),
+			fontes,
+			cobertura: Object.fromEntries(Object.entries(base.cobertura).filter(([tipo]) => acesso.permite(tribunalDoTipo(tipo as TipoPrecedente)))),
+			todos: base.todos.filter((r) => permitido(r)),
+			adulterados: base.adulterados,
+			obter: (tipo, numero) => permitido(base.obter(tipo, numero)),
+			obterTema: (numero, tribunal) => permitido(base.obterTema(numero, tribunal)),
+			porParadigma: (digitos, tribunal) => base.porParadigma(digitos, tribunal).filter((r) => permitido(r)),
+			porChaveForma: (chave) => base.porChaveForma(chave).filter((r) => permitido(r)),
+			bloqueado: (tribunal) => !acesso.permite(tribunal) && base.fontes[tribunal] !== undefined,
+			orientacao: acesso.orientacao,
+		};
+		daBase.set(acesso.chave, visao);
+	}
+	return visao;
 }
 
 function milhar(numero: number): string {

@@ -1,10 +1,37 @@
-import { ErroFerramenta, Ferramenta, ResultadoFerramenta } from "../mcp/tipos";
+import { ContextoNucleo, ErroFerramenta, FerramentaNucleo, ResultadoFerramenta } from "../mcp/tipos-nucleo";
 import { semAcento } from "../sumulas/normalizar";
-import { BasePrecedentes, basePrecedentes, dataBr, nomePrecedente, resumoCobertura, tribunalDaClasse, tribunalDoTipo } from "./base";
+import { BasePrecedentes, dataBr, nomePrecedente, restringirBase, resumoCobertura, tribunalDaClasse, tribunalDoTipo } from "./base";
 import { ConferenciaPrecedente, RelatorioPrecedentes, ResultadoPrecedente, VereditoPrecedentes, descricaoSituacao, teseTruncada, textoAlerta, verificarPrecedentes } from "./comparador";
 import type { RegistroPrecedente, SituacaoPrecedente, TipoPrecedente, TribunalPrecedente } from "./tipos";
 
 const SOMENTE_LEITURA = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+/** Contexto das ferramentas de precedentes: a base vem por aqui (embutida, no plugin; lida do disco, num servidor). */
+export interface ContextoPrecedentes extends ContextoNucleo {
+	basePrecedentes?: BasePrecedentes;
+}
+
+type FerramentaPrecedentes = FerramentaNucleo<ContextoPrecedentes>;
+
+function baseDe(contexto: ContextoPrecedentes | undefined): BasePrecedentes {
+	const completa = contexto?.basePrecedentes;
+	if (!completa) throw new Error("Base de precedentes não informada no contexto da ferramenta.");
+	return contexto.acesso ? restringirBase(completa, contexto.acesso) : completa;
+}
+
+function foraDoPlano(base: BasePrecedentes, tribunal: TribunalPrecedente, oQue: string): ResultadoFerramenta {
+	return texto(
+		[
+			`NÃO INCLUÍDO NO SEU PLANO: ${oQue}.`,
+			`Os precedentes do ${tribunal} existem no serviço, mas estão fora do acesso desta conta; por isso nada foi consultado. Não escreva a tese de memória: avise o usuário.`,
+			base.orientacao ?? "",
+			"",
+			rodape(base),
+		]
+			.filter((l, i) => l !== "" || i === 3)
+			.join("\n"),
+	);
+}
 
 function texto(conteudo: string): ResultadoFerramenta {
 	return { content: [{ type: "text", text: conteudo }] };
@@ -131,7 +158,7 @@ function fichaPrecedente(r: RegistroPrecedente, base: BasePrecedentes): string[]
 	return linhas;
 }
 
-export const obterPrecedente: Ferramenta = {
+const obterPrecedente: FerramentaPrecedentes = {
 	name: "obter_precedente",
 	description:
 		"Devolve a tese LITERAL de um precedente qualificado: tema repetitivo, IAC ou tema de relevância do STJ, ou tema de repercussão geral do STF. O texto é copiado da planilha oficial do tribunal e vem com a questão julgada, a situação (trânsito em julgado, sem trânsito, afetado ou mérito pendente, revisado, repercussão geral negada, cancelado), a suspensão de processos, os paradigmas, os avisos e a citação pronta. Use SEMPRE antes de transcrever ou aplicar a tese de um tema: nunca escreva a tese de memória. Só precedente com trânsito em julgado é tese definitiva. Para tema do STF, passe tribunal=\"STF\".",
@@ -146,8 +173,8 @@ export const obterPrecedente: Ferramenta = {
 		required: ["numero"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = basePrecedentes();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		let tipo = lerTipo(args.tipo, undefined);
 		const tribunal = lerTribunal(args.tribunal) ?? (tipo === "RG" ? "STF" : "STJ");
 		if (tribunal === "STF") {
@@ -157,6 +184,7 @@ export const obterPrecedente: Ferramenta = {
 			tipo = tipo && tipo !== "RG" ? tipo : "TEMA";
 		}
 		const numero = lerNumero(args.numero);
+		if (base.bloqueado?.(tribunal)) return Promise.resolve(foraDoPlano(base, tribunal, nomePrecedente({ tipo, numero })));
 		const registro = tipo === "TEMA" ? base.obterTema(numero, "STJ") : base.obter(tipo, numero);
 		if (!registro) {
 			const c = base.cobertura[tipo];
@@ -212,9 +240,16 @@ interface Indexado {
 	corrido: string;
 }
 
-let indice: { itens: Indexado[]; frequencia: Map<string, number> } | null = null;
+interface Indice {
+	itens: Indexado[];
+	frequencia: Map<string, number>;
+}
 
-function indiceDaBase(base: BasePrecedentes): { itens: Indexado[]; frequencia: Map<string, number> } {
+/** Um índice por base (a embutida, uma lida do disco ou uma visão restrita): nunca se misturam. */
+const indices = new WeakMap<BasePrecedentes, Indice>();
+
+function indiceDaBase(base: BasePrecedentes): Indice {
+	let indice = indices.get(base);
 	if (indice) return indice;
 	const frequencia = new Map<string, number>();
 	const itens = base.todos.map((registro) => {
@@ -227,6 +262,7 @@ function indiceDaBase(base: BasePrecedentes): { itens: Indexado[]; frequencia: M
 		return { registro, questao, tese, anotacoes, corrido: semAcento(`${enunciadoDaQuestao} ${registro.tese}`.replace(/¿/g, " ")) };
 	});
 	indice = { itens, frequencia };
+	indices.set(base, indice);
 	return indice;
 }
 
@@ -291,7 +327,7 @@ const ROTULO_SITUACAO: Record<SituacaoPrecedente, string> = {
 	outro: "sem tese (controvérsias, SIRDR e pendentes)",
 };
 
-export const buscarPrecedentes: Ferramenta = {
+const buscarPrecedentes: FerramentaPrecedentes = {
 	name: "buscar_precedentes",
 	description:
 		"Pesquisa os precedentes qualificados do STJ (temas repetitivos, IAC, temas de relevância) e do STF (temas de repercussão geral) pela questão jurídica, para saber se um caso tem precedente aplicável. A busca é por palavras da questão julgada e da tese, sem diferenciar acentos, maiúsculas e plural, e é determinística: a mesma consulta devolve sempre o mesmo resultado. Descreva a questão com os termos jurídicos do caso (ex.: \"prescrição PASEP saque\", \"medicamento não incorporado SUS\") e repita com outras formulações antes de concluir que não há precedente. Também aceita o número de um processo paradigma (ex.: \"REsp 1895936\", \"RE 1366243\"). O resultado separa: as teses TRANSITADAS EM JULGADO, que podem ser aplicadas; um bloco de ATENÇÃO com temas afetados ou de mérito pendente (com a suspensão de processos), teses ainda sem trânsito e teses revisadas; e os temas do STF com repercussão geral NEGADA, que não são tese de mérito. Os blocos de atenção devem ser informados ao usuário e não tratados como tese definitiva. Devolve o texto literal de cada tese.",
@@ -310,8 +346,8 @@ export const buscarPrecedentes: Ferramenta = {
 		required: ["termo"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = basePrecedentes();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		const termo = typeof args.termo === "string" ? args.termo.trim() : "";
 		if (!termo) throw new ErroFerramenta('O parâmetro "termo" é obrigatório.');
 		const orgao = lerOrgao(args.orgao);
@@ -319,6 +355,7 @@ export const buscarPrecedentes: Ferramenta = {
 		const tipo = lerTipo(args.tipo, undefined);
 		const tribunal = lerTribunal(args.tribunal) ?? (tipo ? tribunalDoTipo(tipo) : orgao ? "STJ" : ramo ? "STF" : undefined);
 		const situacao = lerSituacao(args.situacao);
+		if (tribunal && base.bloqueado?.(tribunal)) return Promise.resolve(foraDoPlano(base, tribunal, `precedentes qualificados do ${tribunal}`));
 		const limiteBruto = Number(args.limite ?? 8);
 		const limite = Math.min(30, Math.max(1, Number.isFinite(limiteBruto) ? Math.floor(limiteBruto) : 8));
 		const doTipo = (r: RegistroPrecedente) => (tipo ? r.tipo === tipo : r.tipo === "TEMA" || r.tipo === "IAC" || r.tipo === "RELEVANCIA" || r.tipo === "RG" || situacao !== undefined);
@@ -379,6 +416,7 @@ const ROTULO_RESULTADO: Record<ResultadoPrecedente, string> = {
 	SEM_TRANSCRICAO: "SEM TRANSCRIÇÃO (só a referência)",
 	AMBIGUA: "SEM TRIBUNAL (não conferida)",
 	NAO_ENCONTRADO_NA_BASE: "NÃO ENCONTRADO NA BASE",
+	FORA_DO_PLANO: "FORA DO SEU PLANO (não conferida)",
 };
 
 const TEXTO_VEREDITO: Record<VereditoPrecedentes, string> = {
@@ -460,7 +498,7 @@ function relatorioEmJson(relatorio: RelatorioPrecedentes): string {
 	);
 }
 
-export const verificarCitacoesPrecedentes: Ferramenta = {
+const verificarCitacoesPrecedentes: FerramentaPrecedentes = {
 	name: "verificar_citacoes_precedentes",
 	description:
 		"Confere, por código e sem modelo de linguagem, todas as referências a temas repetitivos e IAC do STJ e a temas de repercussão geral do STF em um texto jurídico (minuta, voto, decisão, petição). Para cada referência, diz se o precedente existe, qual a situação (trânsito em julgado, sem trânsito, afetado, revisado, repercussão geral negada, cancelado), se a tese transcrita confere palavra por palavra com a tese oficial, e mostra as diferenças. Aponta precedente cancelado citado sem ressalva, tema de repercussão geral negada citado como tese e número que não corresponde ao texto transcrito. Termina com um veredito do documento. Use ao analisar um documento recebido e SEMPRE antes de entregar um texto que cite tema do STJ ou do STF. A ferramenta não altera o texto: aplique você as correções e verifique de novo.",
@@ -474,15 +512,16 @@ export const verificarCitacoesPrecedentes: Ferramenta = {
 		required: ["texto"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = basePrecedentes();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		if (typeof args.texto !== "string" || args.texto.trim() === "") throw new ErroFerramenta('O parâmetro "texto" é obrigatório.');
 		const relatorio = verificarPrecedentes(args.texto, base);
 		return Promise.resolve(texto(args.formato === "json" ? relatorioEmJson(relatorio) : relatorioPrecedentesEmTexto(relatorio, base)));
 	},
 };
 
-export const FERRAMENTAS_PRECEDENTES_NUCLEO: Ferramenta[] = [obterPrecedente, buscarPrecedentes, verificarCitacoesPrecedentes];
+/** Ferramentas sem base própria: quem as chama informa `basePrecedentes` (e, se quiser, `acesso`) no contexto. */
+export const FERRAMENTAS_PRECEDENTES_PURAS: FerramentaPrecedentes[] = [obterPrecedente, buscarPrecedentes, verificarCitacoesPrecedentes];
 
 export const INSTRUCOES_PRECEDENTES =
 	"Precedentes qualificados (temas repetitivos e IAC do STJ; temas de repercussão geral do STF): nunca transcreva tese de memória. Ao analisar um processo, chame buscar_precedentes com a questão jurídica, em duas ou três formulações, para saber se há precedente aplicável; antes de citar, chame obter_precedente (tribunal=\"STF\" para tema do STF) e copie a tese devolvida. Só trate como tese definitiva o precedente com trânsito em julgado; tema afetado ou de mérito pendente (com a suspensão de processos), tese sem trânsito, tese revisada e os avisos devolvidos devem ser informados ao usuário. Tema do STF com repercussão geral negada não é tese de mérito. Tese marcada como incompleta na fonte não pode ser completada de memória. Antes de entregar um texto que cite tema do STJ ou do STF, chame verificar_citacoes_precedentes com o texto integral e corrija o que não conferir.";

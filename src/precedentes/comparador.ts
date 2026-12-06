@@ -11,7 +11,9 @@ export type ResultadoPrecedente =
 	| "DIVERGENTE"
 	| "SEM_TRANSCRICAO"
 	| "AMBIGUA"
-	| "NAO_ENCONTRADO_NA_BASE";
+	| "NAO_ENCONTRADO_NA_BASE"
+	/** Só com base restrita: o precedente é de tribunal fora do acesso dado e não foi conferido. */
+	| "FORA_DO_PLANO";
 
 export type VereditoPrecedentes = "INTEGRALMENTE_VERIFICADO" | "VERIFICADO_COM_RESSALVAS" | "NAO_VERIFICADO" | "SEM_REFERENCIAS";
 
@@ -298,6 +300,13 @@ function conferirReferencia(ref: ReferenciaPrecedente, texto: string, base: Base
 		}
 	}
 
+	if (base.bloqueado?.(tribunal)) {
+		conferencia.resultado = "FORA_DO_PLANO";
+		conferencia.ressalva = true;
+		delete conferencia.transcricao;
+		conferencia.notas.push(`Os precedentes do ${tribunal} estão fora do acesso desta conta: a referência não foi conferida.${base.orientacao ? ` ${base.orientacao}` : ""}`);
+		return conferencia;
+	}
 	const registro = noTribunal(tribunal);
 	if (!registro) {
 		conferencia.resultado = "NAO_ENCONTRADO_NA_BASE";

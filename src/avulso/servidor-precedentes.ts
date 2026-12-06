@@ -15,8 +15,9 @@ import { readFileSync } from "fs";
 import { CONFIGURACOES_PADRAO } from "../configuracoes";
 import { Despachante } from "../mcp/despachante";
 import type { ContextoFerramenta } from "../mcp/tipos";
-import { basePrecedentes, resumoCobertura } from "../precedentes/base";
-import { FERRAMENTAS_PRECEDENTES_NUCLEO, INSTRUCOES_PRECEDENTES, buscarPrecedentes, obterPrecedente, verificarCitacoesPrecedentes } from "../precedentes/ferramentas";
+import { resumoCobertura } from "../precedentes/base";
+import { FERRAMENTAS_PRECEDENTES_NUCLEO, basePrecedentes, buscarPrecedentes, obterPrecedente, verificarCitacoesPrecedentes } from "../precedentes/embutida";
+import { INSTRUCOES_PRECEDENTES } from "../precedentes/ferramentas";
 import { Registro } from "../registro";
 import { servirStdio } from "./stdio";
 

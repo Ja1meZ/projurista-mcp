@@ -3,8 +3,10 @@ import type ProjuristaMcpPlugin from "../main";
 import { CONFIGURACOES_PADRAO, ConfiguracoesProjurista } from "../configuracoes";
 import { ModalRegistro } from "./modais";
 import { descricaoEstadoSmart, estadoSmartConnections } from "../mcp/tools/semantica";
-import { baseSumulas, resumoCobertura } from "../sumulas/base";
-import { basePrecedentes, resumoCobertura as resumoCoberturaPrecedentes } from "../precedentes/base";
+import { resumoCobertura } from "../sumulas/base";
+import { baseSumulas } from "../sumulas/embutida";
+import { resumoCobertura as resumoCoberturaPrecedentes } from "../precedentes/base";
+import { basePrecedentes } from "../precedentes/embutida";
 
 /**
  * Aba de configurações na API declarativa do Obsidian (1.13+): as opções ficam

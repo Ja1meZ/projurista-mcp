@@ -14,9 +14,10 @@ import { CONFIGURACOES_PADRAO } from "../configuracoes";
 import { Despachante } from "../mcp/despachante";
 import type { ContextoFerramenta } from "../mcp/tipos";
 import { Registro } from "../registro";
-import { baseSumulas, resumoCobertura } from "../sumulas/base";
+import { resumoCobertura } from "../sumulas/base";
+import { FERRAMENTAS_SUMULAS_NUCLEO, baseSumulas, obterSumula, verificarCitacoesSumulas } from "../sumulas/embutida";
 import { servirStdio } from "./stdio";
-import { FERRAMENTAS_SUMULAS_NUCLEO, INSTRUCOES_SUMULAS, obterSumula, verificarCitacoesSumulas } from "../sumulas/ferramentas";
+import { INSTRUCOES_SUMULAS } from "../sumulas/ferramentas";
 
 declare const __VERSAO_PROJURISTA__: string;
 

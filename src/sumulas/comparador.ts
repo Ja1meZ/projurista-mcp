@@ -12,7 +12,9 @@ export type Resultado =
 	| "DIVERGENTE"
 	| "SEM_TRANSCRICAO"
 	| "AMBIGUA"
-	| "NAO_ENCONTRADA_NA_BASE";
+	| "NAO_ENCONTRADA_NA_BASE"
+	/** Só com base restrita: a súmula é de conjunto fora do acesso dado e não foi conferida. */
+	| "FORA_DO_PLANO";
 
 export type Veredito = "INTEGRALMENTE_VERIFICADO" | "VERIFICADO_COM_RESSALVAS" | "NAO_VERIFICADO" | "SEM_REFERENCIAS";
 
@@ -217,6 +219,12 @@ function conferirReferencia(ref: Referencia, texto: string, base: Base, opcoes: 
 		}
 	}
 
+	if (!registro && tribunal && base.bloqueada?.(tribunal, ref.tipo, ref.numero)) {
+		conferencia.resultado = "FORA_DO_PLANO";
+		delete conferencia.transcricao;
+		conferencia.notas.push(`As súmulas do ${ref.tipo === "vinculante" ? "STF (vinculantes)" : tribunal} estão fora do acesso desta conta: a referência não foi conferida.${base.orientacao ? ` ${base.orientacao}` : ""}`);
+		return conferencia;
+	}
 	if (!registro) {
 		conferencia.resultado = "NAO_ENCONTRADA_NA_BASE";
 		const rotulo = tribunal ? `${tribunal}:${ref.tipo === "vinculante" ? "SV" : "SUM"}` : "";
@@ -298,7 +306,7 @@ export function verificarTexto(texto: string, base: Base, opcoes: OpcoesVerifica
 	let veredito: Veredito;
 	if (conferencias.length === 0) veredito = "SEM_REFERENCIAS";
 	else if (alertas > 0 || conferencias.some((c) => c.resultado === "DIVERGENTE" || c.resultado === "AMBIGUA" || c.resultado === "NAO_ENCONTRADA_NA_BASE")) veredito = "NAO_VERIFICADO";
-	else if (conferencias.some((c) => c.resultado === "CONFERE_COM_DIFERENCA_DE_FORMA" || c.resultado === "CONFERE_VARIANTE_OFICIAL" || (c.sumula && c.sumula.situacao !== "vigente"))) veredito = "VERIFICADO_COM_RESSALVAS";
+	else if (conferencias.some((c) => c.resultado === "CONFERE_COM_DIFERENCA_DE_FORMA" || c.resultado === "CONFERE_VARIANTE_OFICIAL" || c.resultado === "FORA_DO_PLANO" || (c.sumula && c.sumula.situacao !== "vigente"))) veredito = "VERIFICADO_COM_RESSALVAS";
 	else veredito = "INTEGRALMENTE_VERIFICADO";
 
 	return { veredito, versaoBase: base.versao, conferencias, contagem, foraDoEscopo: deteccao.foraDoEscopo };

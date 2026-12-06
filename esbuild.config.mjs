@@ -79,6 +79,16 @@ async function compilarTestes() {
 			outfile: `dist/nucleo-${nome}.mjs`,
 		});
 	}
+	// núcleo sem Obsidian e sem dados embutidos (src/nucleo.ts), como um servidor remoto o consome
+	await esbuild.build({
+		entryPoints: ["src/nucleo.ts"],
+		bundle: true,
+		platform: "node",
+		format: "esm",
+		target: "node18",
+		logLevel: "warning",
+		outfile: "dist/nucleo.mjs",
+	});
 }
 
 if (modo === "testes") {

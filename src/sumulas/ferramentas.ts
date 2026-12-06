@@ -1,10 +1,23 @@
-import { ErroFerramenta, Ferramenta, ResultadoFerramenta } from "../mcp/tipos";
-import { Base, baseSumulas, nomeSumula, resumoCobertura, rotuloConjunto } from "./base";
+import { ContextoNucleo, ErroFerramenta, FerramentaNucleo, ResultadoFerramenta } from "../mcp/tipos-nucleo";
+import { Base, nomeSumula, restringirBase, resumoCobertura, rotuloConjunto } from "./base";
 import { Conferencia, Relatorio, Resultado, Veredito, verificarTexto } from "./comparador";
 import { semAcento } from "./normalizar";
 import type { RegistroSumula, TipoSumula, Tribunal } from "./tipos";
 
 const SOMENTE_LEITURA = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+/** Contexto das ferramentas de súmulas: a base vem por aqui (embutida, no plugin; lida do disco, num servidor). */
+export interface ContextoSumulas extends ContextoNucleo {
+	baseSumulas?: Base;
+}
+
+type FerramentaSumulas = FerramentaNucleo<ContextoSumulas>;
+
+function baseDe(contexto: ContextoSumulas | undefined): Base {
+	const completa = contexto?.baseSumulas;
+	if (!completa) throw new Error("Base de súmulas não informada no contexto da ferramenta.");
+	return contexto.acesso ? restringirBase(completa, contexto.acesso) : completa;
+}
 
 function texto(conteudo: string): ResultadoFerramenta {
 	return { content: [{ type: "text", text: conteudo }] };
@@ -74,7 +87,7 @@ function fichaSumula(r: RegistroSumula): string[] {
 	return linhas;
 }
 
-export const obterSumula: Ferramenta = {
+const obterSumula: FerramentaSumulas = {
 	name: "obter_sumula",
 	description:
 		"Devolve o enunciado LITERAL de uma súmula do STF (comum ou vinculante), do STJ ou do TJPE, copiado da fonte oficial, com a situação (vigente, cancelada, revogada, superada, alterada), a fonte e a citação pronta. Use SEMPRE antes de transcrever uma súmula em qualquer texto: nunca escreva o enunciado de memória. Se a súmula não estiver na base, a ferramenta diz isso; não reconstrua o texto.",
@@ -89,13 +102,28 @@ export const obterSumula: Ferramenta = {
 		required: ["tribunal", "numero"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = baseSumulas();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		const { tribunal, vinculante } = lerTribunal(args.tribunal, true);
 		const tipo = lerTipo(args.tipo, vinculante);
 		const numero = lerNumero(args.numero);
 		if (tipo === "vinculante" && tribunal !== "STF") throw new ErroFerramenta("Súmula vinculante só existe no STF.");
 		const registro = base.obter(tribunal!, tipo, numero);
+		if (!registro && base.bloqueada?.(tribunal!, tipo, numero)) {
+			return Promise.resolve(
+				texto(
+					[
+						`NÃO INCLUÍDA NO SEU PLANO: ${nomeSumula(tribunal!, tipo, numero)}.`,
+						"Este conjunto de súmulas existe no serviço, mas está fora do acesso desta conta; por isso o enunciado não foi consultado. Não escreva o enunciado de memória: avise o usuário.",
+						base.orientacao ?? "",
+						"",
+						rodape(base),
+					]
+						.filter((l, i) => l !== "" || i === 3)
+						.join("\n"),
+				),
+			);
+		}
 		if (!registro) {
 			const c = base.cobertura[rotuloConjunto(tribunal!, tipo)];
 			return Promise.resolve(
@@ -116,7 +144,7 @@ export const obterSumula: Ferramenta = {
 	},
 };
 
-export const buscarSumulas: Ferramenta = {
+const buscarSumulas: FerramentaSumulas = {
 	name: "buscar_sumulas",
 	description:
 		"Pesquisa súmulas do STF, do STJ e do TJPE por palavras do enunciado (sem diferenciar acentos nem maiúsculas). Todas as palavras do termo precisam constar do enunciado. Devolve o texto literal e a situação de cada resultado. Para citar, use o texto devolvido ou chame obter_sumula.",
@@ -132,8 +160,8 @@ export const buscarSumulas: Ferramenta = {
 		required: ["termo"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = baseSumulas();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		const termoBruto = typeof args.termo === "string" ? args.termo.trim() : "";
 		if (!termoBruto) throw new ErroFerramenta('O parâmetro "termo" é obrigatório.');
 		const { tribunal } = lerTribunal(args.tribunal, false);
@@ -178,6 +206,7 @@ const ROTULO_RESULTADO: Record<Resultado, string> = {
 	SEM_TRANSCRICAO: "SEM TRANSCRIÇÃO (só a referência)",
 	AMBIGUA: "AMBÍGUA",
 	NAO_ENCONTRADA_NA_BASE: "NÃO ENCONTRADA NA BASE",
+	FORA_DO_PLANO: "FORA DO SEU PLANO (não conferida)",
 };
 
 const TEXTO_VEREDITO: Record<Veredito, string> = {
@@ -256,7 +285,7 @@ function relatorioEmJson(relatorio: Relatorio): string {
 	);
 }
 
-export const verificarCitacoesSumulas: Ferramenta = {
+const verificarCitacoesSumulas: FerramentaSumulas = {
 	name: "verificar_citacoes_sumulas",
 	description:
 		"Confere, por código e sem modelo de linguagem, todas as referências a súmulas do STF, do STJ e do TJPE em um texto jurídico (minuta, voto, petição, parecer). Para cada referência, diz se a transcrição confere palavra por palavra com o enunciado oficial, mostra as diferenças, devolve o texto literal e alerta para súmula cancelada, revogada ou superada. Termina com um veredito do documento. Use ao analisar um documento recebido e SEMPRE antes de entregar um texto que cite súmulas. A ferramenta não altera o texto: aplique você as correções e verifique de novo.",
@@ -275,8 +304,8 @@ export const verificarCitacoesSumulas: Ferramenta = {
 		required: ["texto"],
 		additionalProperties: false,
 	},
-	executar(args) {
-		const base = baseSumulas();
+	executar(args, contexto) {
+		const base = baseDe(contexto);
 		if (typeof args.texto !== "string" || args.texto.trim() === "") throw new ErroFerramenta('O parâmetro "texto" é obrigatório.');
 		const { tribunal } = lerTribunal(args.tribunal_padrao, false);
 		const relatorio = verificarTexto(args.texto, base, { tribunalPadrao: tribunal });
@@ -284,7 +313,8 @@ export const verificarCitacoesSumulas: Ferramenta = {
 	},
 };
 
-export const FERRAMENTAS_SUMULAS_NUCLEO: Ferramenta[] = [obterSumula, buscarSumulas, verificarCitacoesSumulas];
+/** Ferramentas sem base própria: quem as chama informa `baseSumulas` (e, se quiser, `acesso`) no contexto. */
+export const FERRAMENTAS_SUMULAS_PURAS: FerramentaSumulas[] = [obterSumula, buscarSumulas, verificarCitacoesSumulas];
 
 export const INSTRUCOES_SUMULAS =
 	"Súmulas do STF, do STJ e do TJPE: nunca transcreva enunciado de memória. Antes de citar, chame obter_sumula e copie o texto devolvido; para achar a súmula pelo assunto, use buscar_sumulas. Ao analisar um documento ou antes de entregar um texto que cite súmulas, chame verificar_citacoes_sumulas com o texto integral e corrija o que não conferir.";
